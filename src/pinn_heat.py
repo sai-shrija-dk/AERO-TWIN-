@@ -3,17 +3,21 @@ import torch
 import torch.nn as nn
 import numpy as np
 import matplotlib.pyplot as plt
+import csv
 from pathlib import Path
 
 # Reproducibility
 torch.manual_seed(42)
 np.random.seed(42)
 
-# Device: CPU
 device = torch.device("cpu")
 
-# Thermal parameter (illustrative)
+# Illustrative thermal diffusivity
 alpha = 0.1
+
+# Output directory
+output_dir = Path("outputs")
+output_dir.mkdir(exist_ok=True)
 
 # PINN neural network
 class PINN(nn.Module):
@@ -31,50 +35,54 @@ class PINN(nn.Module):
         )
 
     def forward(self, x, t):
-        inputs = torch.cat((x, t), dim=1)
-        return self.network(inputs)
+        return self.network(torch.cat((x, t), dim=1))
 
 
-# Create model
+# Initialize model and optimizer
 model = PINN().to(device)
-
 optimizer = torch.optim.Adam(
     model.parameters(), lr=0.001
 )
 
-# Training points
+# Training data
 N_f = 1000
 N_i = 200
 N_b = 200
 
-# Collocation points
 x_f = torch.rand(N_f, 1, device=device)
 t_f = torch.rand(N_f, 1, device=device)
 
 x_f.requires_grad_(True)
 t_f.requires_grad_(True)
 
-# Initial condition: u(x, 0) = sin(pi*x)
+# Initial condition
 x_i = torch.rand(N_i, 1, device=device)
 t_i = torch.zeros_like(x_i)
 u_i = torch.sin(np.pi * x_i)
 
-# Boundary conditions: u(0,t) = u(1,t) = 0
+# Boundary conditions
 t_b = torch.rand(N_b, 1, device=device)
 x_b0 = torch.zeros_like(t_b)
 x_b1 = torch.ones_like(t_b)
 
-# Training
+# Training configuration
 epochs = 2000
 
+total_loss_history = []
+physics_loss_history = []
+initial_loss_history = []
+boundary_loss_history = []
+
+print("Starting AeroTwin PINN training...")
+print("Device:", device)
+
+# Training loop
 for epoch in range(epochs):
 
     optimizer.zero_grad()
 
-    # Neural network prediction
     u = model(x_f, t_f)
 
-    # First derivatives
     u_t = torch.autograd.grad(
         u, t_f,
         grad_outputs=torch.ones_like(u),
@@ -83,20 +91,18 @@ for epoch in range(epochs):
 
     u_x = torch.autograd.grad(
         u, x_f,
-        grad_outputs=torch.ones_like(u),
+        grad_outputs=torch.ones_like(u_x) if False else torch.ones_like(u),
         create_graph=True
     )[0]
 
-    # Second spatial derivative
     u_xx = torch.autograd.grad(
         u_x, x_f,
         grad_outputs=torch.ones_like(u_x),
         create_graph=True
     )[0]
 
-    # Heat equation residual
+    # Physics equation residual
     residual = u_t - alpha * u_xx
-
     loss_physics = torch.mean(residual ** 2)
 
     # Initial condition loss
@@ -104,12 +110,9 @@ for epoch in range(epochs):
     loss_initial = torch.mean((u_initial - u_i) ** 2)
 
     # Boundary condition loss
-    u_boundary0 = model(x_b0, t_b)
-    u_boundary1 = model(x_b1, t_b)
-
     loss_boundary = (
-        torch.mean(u_boundary0 ** 2)
-        + torch.mean(u_boundary1 ** 2)
+        torch.mean(model(x_b0, t_b) ** 2)
+        + torch.mean(model(x_b1, t_b) ** 2)
     )
 
     # Total loss
@@ -122,46 +125,95 @@ for epoch in range(epochs):
     loss.backward()
     optimizer.step()
 
+    # Store loss values
+    total_loss_history.append(loss.item())
+    physics_loss_history.append(loss_physics.item())
+    initial_loss_history.append(loss_initial.item())
+    boundary_loss_history.append(loss_boundary.item())
+
     if epoch % 200 == 0:
         print(
-            f"Epoch: {epoch}, "
+            f"Epoch {epoch}/{epochs} | "
             f"Total Loss: {loss.item():.6f}"
         )
 
+print("\nTraining completed!")
 
-# Generate temperature predictions
+# Prediction
 x_plot = torch.linspace(0, 1, 100).reshape(-1, 1)
 t_plot = torch.full_like(x_plot, 0.2)
 
 with torch.no_grad():
     predictions = model(x_plot, t_plot).cpu().numpy()
 
-# Analytical reference solution
 x_values = x_plot.cpu().numpy()
+
+# Analytical reference solution
 reference = (
     np.exp(-alpha * np.pi**2 * 0.2)
     * np.sin(np.pi * x_values)
 )
 
-# Save output
-output_dir = Path("outputs")
-output_dir.mkdir(exist_ok=True)
+# Calculate RMSE
+rmse = np.sqrt(np.mean((predictions - reference) ** 2))
 
+print(f"Prediction RMSE: {rmse:.6f}")
+
+# Save prediction graph
 plt.figure(figsize=(8, 5))
 plt.plot(x_values, predictions, label="PINN Prediction")
-plt.plot(
-    x_values, reference,
-    "--", label="Analytical Solution"
-)
-
-plt.xlabel("Position (x)")
-plt.ylabel("Temperature (normalized)")
-plt.title("AeroTwin - PINN Heat Equation")
+plt.plot(x_values, reference, "--", label="Analytical Solution")
+plt.xlabel("Position")
+plt.ylabel("Normalized Temperature")
+plt.title("AeroTwin - Heat Equation Prediction")
 plt.legend()
 plt.grid(True)
-
 plt.savefig(output_dir / "pinn_heat_prediction.png")
-plt.show()
+plt.close()
 
-print("\nAeroTwin PINN training completed!")
-print("Prediction graph saved in outputs/")
+# Save training loss graph
+plt.figure(figsize=(9, 5))
+plt.plot(total_loss_history, label="Total Loss")
+plt.plot(physics_loss_history, label="Physics Loss")
+plt.plot(initial_loss_history, label="Initial Loss")
+plt.plot(boundary_loss_history, label="Boundary Loss")
+plt.xlabel("Epoch")
+plt.ylabel("Loss")
+plt.title("AeroTwin - PINN Training Performance")
+plt.legend()
+plt.grid(True)
+plt.savefig(output_dir / "pinn_training_performance.png")
+plt.close()
+
+# Save prediction CSV
+with open(output_dir / "predictions.csv", "w", newline="") as file:
+    writer = csv.writer(file)
+    writer.writerow(["Position", "PINN_Prediction", "Reference"])
+    for x, pred, ref in zip(x_values.flatten(),
+                            predictions.flatten(),
+                            reference.flatten()):
+        writer.writerow([x, pred, ref])
+
+# Save training history
+with open(output_dir / "training_history.csv", "w", newline="") as file:
+    writer = csv.writer(file)
+    writer.writerow([
+        "Epoch", "Total_Loss",
+        "Physics_Loss", "Initial_Loss", "Boundary_Loss"
+    ])
+
+    for i in range(epochs):
+        writer.writerow([
+            i,
+            total_loss_history[i],
+            physics_loss_history[i],
+            initial_loss_history[i],
+            boundary_loss_history[i]
+        ])
+
+# Save trained model
+torch.save(model.state_dict(), output_dir / "pinn_model.pth")
+
+print("\nAeroTwin experiment completed!")
+print("Results saved in:", output_dir)
+print("Model saved successfully!")
