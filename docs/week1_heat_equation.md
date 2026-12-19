@@ -54,3 +54,13 @@ Boundary conditions specify the temperature or heat behaviour at the boundaries 
 
 Note: This is a preliminary mathematical study, not yet a validated turbine-specific thermal model.
 
+
+## Simulation Results – 19 December 2026
+
+The preliminary PINN heat equation model was executed successfully using Python and PyTorch on the CPU.
+
+The model predicts the temperature distribution along a one-dimensional domain at time t = 0.2. The predicted temperature profile is compared with the analytical reference solution.
+
+The simulation graph is saved as `outputs/pinn_heat_prediction.png`.
+
+This experiment provides an initial understanding of physics-informed neural networks and their application to thermal modelling. The current model is a simplified prototype and requires further validation using actual turbine geometry and thermal parameters.
