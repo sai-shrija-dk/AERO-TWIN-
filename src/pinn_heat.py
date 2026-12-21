@@ -217,3 +217,14 @@ torch.save(model.state_dict(), output_dir / "pinn_model.pth")
 print("\nAeroTwin experiment completed!")
 print("Results saved in:", output_dir)
 print("Model saved successfully!")
+reference = (
+    np.exp(-alpha * np.pi**2 * 0.2)
+    * np.sin(np.pi * x_values)
+)
+# Evaluate prediction accuracy
+mse = np.mean((predictions - reference) ** 2)
+mae = np.mean(np.abs(predictions - reference))
+
+print("\nPINN Model Evaluation")
+print(f"Mean Squared Error (MSE): {mse:.6f}")
+print(f"Mean Absolute Error (MAE): {mae:.6f}")
